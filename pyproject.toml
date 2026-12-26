@@ -1,0 +1,27 @@
+[project]
+name = "bbc-learning-english-reader"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "deep-translator>=1.11.4",
+    "fastapi>=0.115.0",
+    "httpx>=0.28.0",
+    "openai>=1.60.0",
+    "openpyxl>=3.1.5",
+    "pydantic-settings>=2.7.0",
+    "supabase>=2.11.0",
+    "trafilatura>=2.0.0",
+    "uvicorn[standard]>=0.34.0",
+    "wordfreq>=3.1.1",
+]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["."]

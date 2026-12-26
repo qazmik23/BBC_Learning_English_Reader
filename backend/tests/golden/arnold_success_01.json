@@ -1,0 +1,36 @@
+{
+  "id": "arnold_success_01",
+  "text": "People ask me all the time, what is the secret to success? And I always tell them, well, the short version is, you got to have a 22-inch biceps. And you gotta be able to kill predators with your bare hands and of course you got to have this charming Austrian accent. That’s a given. The long version is that I actually always had five rules. You don’t need to be a bodybuilding champion, you don’t need to want to be an action hero or anything like that. If you want to excel in whatever you do, those rules are for you. So my first rule is find your vision and follow it. If you don’t have a goal, if you don’t have a vision, you just drift around and you’re not gonna be happy. I grew up after the Second World War, Austria right along with Germany lost the Second World War. There was of course depression, there was a terrible economic situation. I wanted to get out of there, I wanted to escape. And luckily one day in school I watched a documentary about America. I knew exactly that is where I wanted to end up. The question was just how do I get there? How do I get to America?",
+  "expected_phrases": [
+    "all the time",
+    "the secret to success",
+    "the short version",
+    "with your bare hands",
+    "That's a given",
+    "the long version",
+    "or anything like that",
+    "excel in",
+    "drift around",
+    "grew up",
+    "right along with",
+    "get out of",
+    "watched a documentary",
+    "end up"
+  ],
+  "optional_phrases": [
+    "find your vision",
+    "have a goal",
+    "economic situation",
+    "of course",
+    "be able to",
+    "gotta",
+    "gonna"
+  ],
+  "negative_examples": [
+    "22-inch biceps",
+    "kill predators",
+    "charming Austrian accent",
+    "Second World War",
+    "bodybuilding champion"
+  ]
+}
