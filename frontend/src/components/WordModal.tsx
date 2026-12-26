@@ -9,19 +9,26 @@ interface WordModalProps {
     phrase_type: string
     translation: string
     source_url: string
+    progress: number
+    is_active: boolean
+    isSaved: boolean
     examples: VocabExample[]
   }
   saving: boolean
+  deleting?: boolean
   error: string | null
   onSave: (payload: VocabSaveRequest) => void
+  onDelete?: (term: string) => void
   onClose: () => void
 }
 
 export function WordModal({
   initialData,
   saving,
+  deleting = false,
   error,
   onSave,
+  onDelete,
   onClose,
 }: WordModalProps) {
   const [term, setTerm] = useState(initialData.term)
@@ -29,6 +36,7 @@ export function WordModal({
   const [phraseType, setPhraseType] = useState(initialData.phrase_type)
   const [translation, setTranslation] = useState(initialData.translation)
   const [sourceUrl, setSourceUrl] = useState(initialData.source_url)
+  const [isActive, setIsActive] = useState(initialData.is_active)
   const [examples, setExamples] = useState<VocabExample[]>(
     initialData.examples.length > 0
       ? initialData.examples
@@ -69,6 +77,7 @@ export function WordModal({
       translation: translation.trim(),
       source_url: sourceUrl.trim(),
       context_example: cleanExamples[0]?.original_text || '',
+      is_active: isActive,
       examples: cleanExamples,
     })
   }
@@ -156,6 +165,31 @@ export function WordModal({
             />
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
+              <input
+                type="checkbox"
+                checked={isActive}
+                onChange={(e) => setIsActive(e.target.checked)}
+                className="h-4 w-4 rounded border-stone-300 text-amber-500 focus:ring-amber-400"
+              />
+              Активна в тренажёре
+            </label>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-stone-500">Прогресс:</span>
+              <div className="h-2 w-20 overflow-hidden rounded-full bg-stone-200">
+                <div
+                  className="h-full bg-emerald-500 transition-all"
+                  style={{ width: `${Math.min(10, Math.max(0, initialData.progress)) * 10}%` }}
+                />
+              </div>
+              <span className="font-mono text-xs font-semibold text-stone-700">
+                {initialData.progress}/10
+              </span>
+            </div>
+          </div>
+
           <div className="space-y-2 border-t border-stone-100 pt-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wide text-stone-500">
@@ -221,22 +255,42 @@ export function WordModal({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
-            >
-              Отмена
-            </button>
-            <button
-              type="submit"
-              disabled={saving || !term.trim() || !translation.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              Сохранить в словарь
-            </button>
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <div>
+              {initialData.isSaved && onDelete && (
+                <button
+                  type="button"
+                  disabled={saving || deleting}
+                  onClick={() => onDelete(initialData.term)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                >
+                  {deleting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  Удалить
+                </button>
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={saving || deleting || !term.trim() || !translation.trim()}
+                className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                Сохранить в словарь
+              </button>
+            </div>
           </div>
         </form>
       </div>

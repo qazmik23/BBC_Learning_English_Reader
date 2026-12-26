@@ -1,8 +1,13 @@
 import json
 from pathlib import Path
 
-from backend.llm import PhraseItem, _fuzzy_match_in_chunk
-from backend.parser import chunk_text, normalize_text, segment_text
+from backend.llm import EntityItem, PhraseItem, _fuzzy_match_in_chunk
+from backend.parser import (
+    chunk_text,
+    match_phrase_in_vocab,
+    normalize_text,
+    segment_text,
+)
 
 GOLDEN_PATH = Path(__file__).parent / "golden" / "arnold_success_01.json"
 
@@ -58,3 +63,29 @@ def test_fuzzy_match_in_chunk_handles_minor_typo() -> None:
 
     no_match = _fuzzy_match_in_chunk("completely unrelated phrase", chunk)
     assert no_match is None
+
+
+def test_match_phrase_in_vocab_prefix_and_similarity() -> None:
+    vocab_phrases = [
+        {"term": "how do i get to", "lemma": "how do i get to", "translation": "как добраться"}
+    ]
+    matched = match_phrase_in_vocab("how do I get there", vocab_phrases)
+    assert matched is not None
+    assert matched["translation"] == "как добраться"
+
+
+def test_segment_text_entities_respect_phrase_priority() -> None:
+    text = "Austria lost the Second World War and wanted to get out of there."
+    phrases = [PhraseItem(phrase="get out of", lemma="get out of")]
+    entities = [
+        EntityItem(text="Austria", category="GEO", ru_label="Австрия"),
+        EntityItem(text="Second World War", category="EVENT", ru_label="Вторая мировая война"),
+        # Overlapping with 'get out of' -> must be ignored in favor of phrase
+        EntityItem(text="out of there", category="GEO", ru_label="оттуда"),
+    ]
+    segs = segment_text(text, phrases=phrases, entities=entities)
+    entity_segs = [s for s in segs if s.type == "entity"]
+    assert [e.text for e in entity_segs] == ["Austria", "Second World War"]
+    assert entity_segs[0].entity_category == "GEO"
+    assert entity_segs[0].ru_label == "Австрия"
+    assert any(s.type == "phrase" and s.text == "get out of" for s in segs)

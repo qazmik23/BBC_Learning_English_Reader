@@ -1,21 +1,31 @@
 import json
 import re
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
 from typing import Literal
 
 import httpx
 import trafilatura
 from wordfreq import zipf_frequency
 
-from backend.db import get_vocab_map
+from backend.db import (
+    get_parsed_article,
+    get_vocab_map,
+    get_vocab_phrases,
+    save_parsed_article,
+)
 from backend.llm import (
+    EntityCategory,
+    EntityItem,
     FrequencyLevel,
     PhraseItem,
+    extract_entities,
     extract_phrases_from_chunks,
     translate_phrases_batch,
 )
 
-SegmentType = Literal["text", "word", "phrase"]
+SegmentType = Literal["text", "word", "phrase", "entity"]
 
 STOP_WORDS: frozenset[str] = frozenset(
     {
@@ -137,6 +147,8 @@ class Segment:
     translation: str | None = None
     lemma: str | None = None
     phrase_type: str | None = None
+    entity_category: EntityCategory | None = None
+    ru_label: str | None = None
     context_sentence: str | None = None
 
 
@@ -281,8 +293,9 @@ def segment_text(
     text: str,
     phrases: list[PhraseItem],
     vocab_map: dict[str, dict] | None = None,
+    entities: list[EntityItem] | None = None,
 ) -> list[Segment]:
-    """Segment article text into phrases, words, and plain text with vocab status."""
+    """Segment article text into phrases, entities, words, and plain text."""
     vocab_lookup = vocab_map or {}
 
     sorted_phrases = sorted(phrases, key=lambda p: len(p.phrase), reverse=True)
@@ -294,6 +307,15 @@ def segment_text(
         for p in sorted_phrases
     ]
 
+    sorted_entities = sorted(entities or [], key=lambda e: len(e.text), reverse=True)
+    entity_patterns = [
+        (
+            re.compile(rf"(?<!\w){re.escape(e.text)}(?!\w)", re.IGNORECASE),
+            e,
+        )
+        for e in sorted_entities
+    ]
+
     segments: list[Segment] = []
     for chunk, is_sentence in _split_preserving_delimiters(text):
         if not is_sentence:
@@ -301,31 +323,53 @@ def segment_text(
             continue
 
         context_sentence = chunk.strip()
-        occupied: list[tuple[int, int, PhraseItem]] = []
+        # 1. Match lexical phrases first (they take priority over entities).
+        occupied: list[tuple[int, int, str, PhraseItem | EntityItem]] = []
         for pattern, phrase_item in phrase_patterns:
             for match in pattern.finditer(chunk):
                 start, end = match.span()
-                if any(not (end <= s or start >= e) for s, e, _ in occupied):
+                if any(not (end <= s or start >= e) for s, e, _, _ in occupied):
                     continue
-                occupied.append((start, end, phrase_item))
+                occupied.append((start, end, "phrase", phrase_item))
+
+        # 2. Match NER entities only in non-overlapping spans.
+        for pattern, entity_item in entity_patterns:
+            for match in pattern.finditer(chunk):
+                start, end = match.span()
+                if any(not (end <= s or start >= e) for s, e, _, _ in occupied):
+                    continue
+                occupied.append((start, end, "entity", entity_item))
 
         occupied.sort(key=lambda item: item[0])
 
         cursor = 0
-        for start, end, phrase_item in occupied:
+        for start, end, kind, item in occupied:
             if start > cursor:
                 segments.extend(_segment_gap(chunk[cursor:start], context_sentence))
-            segments.append(
-                Segment(
-                    text=chunk[start:end],
-                    type="phrase",
-                    frequency=phrase_item.frequency,
-                    translation=phrase_item.translation,
-                    lemma=phrase_item.lemma,
-                    phrase_type=phrase_item.phrase_type,
-                    context_sentence=context_sentence,
+            if kind == "phrase":
+                p_item = item  # type: ignore[assignment]
+                segments.append(
+                    Segment(
+                        text=chunk[start:end],
+                        type="phrase",
+                        frequency=p_item.frequency,
+                        translation=p_item.translation,
+                        lemma=p_item.lemma,
+                        phrase_type=p_item.phrase_type,
+                        context_sentence=context_sentence,
+                    )
                 )
-            )
+            else:
+                e_item = item  # type: ignore[assignment]
+                segments.append(
+                    Segment(
+                        text=chunk[start:end],
+                        type="entity",
+                        entity_category=e_item.category,
+                        ru_label=e_item.ru_label,
+                        context_sentence=context_sentence,
+                    )
+                )
             cursor = end
 
         if cursor < len(chunk):
@@ -344,55 +388,145 @@ def segment_text(
     return segments
 
 
+def match_phrase_in_vocab(
+    phrase_text: str,
+    vocab_phrases: list[dict],
+    threshold: float = 0.92,
+) -> dict | None:
+    """Match a phrase against saved multi-word phrases by 3+ word prefix or >=0.92 similarity."""
+    target_lower = " ".join(phrase_text.lower().split())
+    target_words = target_lower.split()
+    for row in vocab_phrases:
+        saved_term = " ".join(str(row.get("term", "")).lower().split())
+        if not saved_term:
+            continue
+        saved_words = saved_term.split()
+        if len(target_words) >= 3 and len(saved_words) >= 3 and target_words[:3] == saved_words[:3]:
+            return row
+        if SequenceMatcher(None, target_lower, saved_term).ratio() >= threshold:
+            return row
+    return None
+
+
 def _enrich_with_vocab(segments: list[Segment]) -> None:
     """Batch-query Supabase for all candidate terms/lemmas and mark in_vocab."""
     terms: list[str] = []
+    has_phrases = False
     for seg in segments:
         if seg.type in ("word", "phrase"):
             terms.append(seg.text)
             if seg.lemma:
                 terms.append(seg.lemma)
+            if seg.type == "phrase":
+                has_phrases = True
 
     vocab_map = get_vocab_map(terms)
+    vocab_phrases = get_vocab_phrases() if has_phrases else []
+
     for seg in segments:
         if seg.type in ("word", "phrase"):
             row = vocab_map.get(seg.text.lower()) or (
                 vocab_map.get(seg.lemma.lower()) if seg.lemma else None
             )
+            if not row and seg.type == "phrase" and vocab_phrases:
+                row = match_phrase_in_vocab(seg.text, vocab_phrases)
             if row:
                 seg.in_vocab = True
                 if row.get("translation"):
                     seg.translation = row.get("translation")
 
 
+def _segments_from_dicts(raw_segments: list[dict]) -> list[Segment]:
+    """Reconstruct Segment dataclasses from cached JSONB dicts."""
+    result: list[Segment] = []
+    for item in raw_segments:
+        result.append(
+            Segment(
+                text=str(item.get("text", "")),
+                type=item.get("type", "text"),
+                frequency=item.get("frequency"),
+                in_vocab=False,
+                translation=item.get("translation"),
+                lemma=item.get("lemma"),
+                phrase_type=item.get("phrase_type"),
+                entity_category=item.get("entity_category"),
+                ru_label=item.get("ru_label"),
+                context_sentence=item.get("context_sentence"),
+            )
+        )
+    return result
+
+
+def load_cached_article(source_url: str) -> tuple[str, str, list[Segment]] | None:
+    """Load a cached parsed article and refresh its in_vocab status."""
+    cached = get_parsed_article(source_url)
+    if not cached:
+        return None
+    segments = _segments_from_dicts(cached.get("segments") or [])
+    _enrich_with_vocab(segments)
+    return str(cached.get("title") or source_url), str(cached["source_url"]), segments
+
+
 def parse_raw_text(
     text: str,
     topic: str = "custom-text",
+    force_reparse: bool = False,
 ) -> tuple[str, str, list[Segment]]:
     """Normalize, chunk, extract phrases via LLM, and segment raw text."""
+    clean_topic = topic.strip() or "custom-text"
+    if not force_reparse:
+        cached = load_cached_article(clean_topic)
+        if cached:
+            return cached
+
     normalized = normalize_text(text.strip())
     if not normalized:
         raise ValueError("Article text cannot be empty.")
 
     chunks = chunk_text(normalized)
-    phrases = extract_phrases_from_chunks(chunks)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        phrases_future = pool.submit(extract_phrases_from_chunks, chunks)
+        entities_future = pool.submit(extract_entities, normalized)
+        phrases = phrases_future.result()
+        entities = entities_future.result()
+
     phrases = translate_phrases_batch(phrases, normalized)
 
-    segments = segment_text(normalized, phrases)
+    segments = segment_text(normalized, phrases, entities=entities)
     _enrich_with_vocab(segments)
-
-    clean_topic = topic.strip() or "custom-text"
+    save_parsed_article(
+        source_url=clean_topic,
+        title=clean_topic,
+        raw_text=normalized,
+        segments=[asdict(s) for s in segments],
+    )
     return clean_topic, clean_topic, segments
 
 
-def parse_article(url: str) -> tuple[str, str, list[Segment]]:
+def parse_article(url: str, force_reparse: bool = False) -> tuple[str, str, list[Segment]]:
     """Fetch URL, normalize, chunk, extract phrases via LLM, and segment."""
+    if not force_reparse:
+        cached = load_cached_article(url)
+        if cached:
+            return cached
+
     title, text = fetch_article(url)
     normalized = normalize_text(text)
     chunks = chunk_text(normalized)
-    phrases = extract_phrases_from_chunks(chunks)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        phrases_future = pool.submit(extract_phrases_from_chunks, chunks)
+        entities_future = pool.submit(extract_entities, normalized)
+        phrases = phrases_future.result()
+        entities = entities_future.result()
+
     phrases = translate_phrases_batch(phrases, normalized)
 
-    segments = segment_text(normalized, phrases)
+    segments = segment_text(normalized, phrases, entities=entities)
     _enrich_with_vocab(segments)
+    save_parsed_article(
+        source_url=url,
+        title=title,
+        raw_text=normalized,
+        segments=[asdict(s) for s in segments],
+    )
     return title, url, segments

@@ -8,15 +8,24 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from backend.db import (
     check_db_connection,
+    delete_parsed_article,
+    delete_vocab,
     get_vocab_count,
     get_vocab_detail,
     get_vocab_for_export,
+    list_parsed_articles,
     list_vocab,
+    update_vocab_progress,
     upsert_vocab,
 )
 from backend.exporter import build_lexilize_xlsx
-from backend.llm import translate_in_context
-from backend.parser import fetch_article, parse_article, parse_raw_text
+from backend.llm import generate_trainer_hint, translate_in_context
+from backend.parser import (
+    fetch_article,
+    load_cached_article,
+    parse_article,
+    parse_raw_text,
+)
 
 app = FastAPI(title="BBC Learning English Reader API", version="0.1.0")
 
@@ -40,6 +49,7 @@ class ParseRequest(BaseModel):
     url: HttpUrl | None = None
     text: str | None = None
     topic: str = ""
+    force_reparse: bool = False
 
 
 class TranslateRequest(BaseModel):
@@ -60,7 +70,17 @@ class VocabRequest(BaseModel):
     source_url: str = ""
     lemma: str = ""
     phrase_type: str = ""
+    is_active: bool = True
     examples: list[ExampleItem] | None = None
+
+
+class ProgressRequest(BaseModel):
+    progress: int = Field(..., ge=0, le=10)
+
+
+class TrainerHintRequest(BaseModel):
+    term: str = Field(..., min_length=1)
+    translation: str = ""
 
 
 @app.get("/api/health")
@@ -104,20 +124,32 @@ def parse_endpoint(payload: ParseRequest) -> dict:
             title, source_url, segments = parse_raw_text(
                 text=payload.text,
                 topic=payload.topic,
+                force_reparse=payload.force_reparse,
             )
         else:
             title, source_url, segments = parse_article(
                 url=str(payload.url),
+                force_reparse=payload.force_reparse,
             )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Failed to parse article: {exc}") from exc
 
+    entities = [
+        {
+            "text": seg.text,
+            "category": seg.entity_category,
+            "ru_label": seg.ru_label,
+        }
+        for seg in segments
+        if seg.type == "entity"
+    ]
     return {
         "title": title,
         "source_url": source_url,
         "segments": [asdict(seg) for seg in segments],
+        "entities": entities,
     }
 
 
@@ -181,11 +213,78 @@ def save_vocab_endpoint(payload: VocabRequest) -> dict:
             source_url=payload.source_url,
             lemma=payload.lemma,
             phrase_type=payload.phrase_type,
+            is_active=payload.is_active,
             examples=examples_payload,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to save vocabulary: {exc}") from exc
     return {"saved": saved}
+
+
+@app.delete("/api/vocab/{term}")
+def delete_vocab_endpoint(term: str) -> dict[str, bool]:
+    """Delete a vocabulary entry by term."""
+    try:
+        delete_vocab(term)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete vocabulary: {exc}") from exc
+    return {"deleted": True}
+
+
+@app.patch("/api/vocab/{term}/progress")
+def update_progress_endpoint(term: str, payload: ProgressRequest) -> dict:
+    """Update learning progress (0..10) for a vocabulary entry."""
+    try:
+        updated = update_vocab_progress(term=term, progress=payload.progress)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to update progress: {exc}") from exc
+    return {"updated": updated}
+
+
+@app.post("/api/trainer/hint")
+def trainer_hint_endpoint(payload: TrainerHintRequest) -> dict[str, str]:
+    """Generate an AI context hint for the trainer."""
+    try:
+        hint = generate_trainer_hint(payload.term, payload.translation)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Hint generation failed: {exc}") from exc
+    return {"hint": hint}
+
+
+@app.get("/api/articles")
+def list_articles_endpoint() -> dict[str, list]:
+    """List saved parsed articles."""
+    try:
+        return {"items": list_parsed_articles()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to list articles: {exc}") from exc
+
+
+@app.get("/api/articles/by-url")
+def get_article_by_url_endpoint(source_url: str = Query(..., min_length=1)) -> dict:
+    """Load a cached parsed article by source_url."""
+    try:
+        loaded = load_cached_article(source_url)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to load article: {exc}") from exc
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Saved article not found.")
+    title, url, segments = loaded
+    return {
+        "title": title,
+        "source_url": url,
+        "segments": [asdict(seg) for seg in segments],
+    }
+
+
+@app.delete("/api/articles")
+def delete_article_endpoint(source_url: str = Query(..., min_length=1)) -> dict[str, bool]:
+    """Delete a saved parsed article by source_url."""
+    try:
+        delete_parsed_article(source_url)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to delete article: {exc}") from exc
+    return {"deleted": True}
 
 
 @app.get("/api/export/lexilize")

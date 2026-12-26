@@ -7,6 +7,7 @@ from backend.config import get_settings
 
 VOCAB_TABLE = "vocabulary"
 EXAMPLES_TABLE = "vocabulary_examples"
+ARTICLES_TABLE = "parsed_articles"
 
 
 @lru_cache
@@ -72,6 +73,7 @@ def upsert_vocab(
     source_url: str,
     lemma: str = "",
     phrase_type: str = "",
+    is_active: bool = True,
     examples: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Insert or update a vocabulary entry and its linked examples."""
@@ -93,6 +95,7 @@ def upsert_vocab(
         "translation": translation.strip(),
         "context_example": primary_context,
         "source_url": source_url.strip(),
+        "is_active": is_active,
     }
     if lemma.strip():
         payload["lemma"] = lemma.strip().lower()
@@ -126,6 +129,18 @@ def upsert_vocab(
     return saved
 
 
+def get_vocab_phrases() -> list[dict[str, Any]]:
+    """Fetch saved multi-word phrases for prefix/fuzzy matching."""
+    client = get_supabase_client()
+    response = (
+        client.table(VOCAB_TABLE)
+        .select("term, lemma, translation")
+        .like("term", "% %")
+        .execute()
+    )
+    return list(response.data or [])
+
+
 def get_vocab_count() -> int:
     """Return total number of saved vocabulary entries."""
     client = get_supabase_client()
@@ -142,7 +157,10 @@ def list_vocab(source_url: str | None = None) -> list[dict[str, Any]]:
     client = get_supabase_client()
     query = (
         client.table(VOCAB_TABLE)
-        .select("id, term, lemma, phrase_type, translation, context_example, source_url, created_at")
+        .select(
+            "id, term, lemma, phrase_type, translation, context_example, "
+            "source_url, progress, is_active, created_at"
+        )
         .order("created_at", desc=True)
     )
     if source_url and source_url.strip():
@@ -151,12 +169,36 @@ def list_vocab(source_url: str | None = None) -> list[dict[str, Any]]:
     return list(response.data or [])
 
 
+def update_vocab_progress(term: str, progress: int) -> dict[str, Any]:
+    """Update learning progress (0..10) for a vocabulary entry."""
+    clamped = max(0, min(10, int(progress)))
+    client = get_supabase_client()
+    response = (
+        client.table(VOCAB_TABLE)
+        .update({"progress": clamped})
+        .eq("term", term.strip().lower())
+        .execute()
+    )
+    rows = response.data or []
+    return rows[0] if rows else {"term": term.strip().lower(), "progress": clamped}
+
+
+def delete_vocab(term: str) -> bool:
+    """Delete a vocabulary entry by term (examples cascade-delete)."""
+    client = get_supabase_client()
+    client.table(VOCAB_TABLE).delete().eq("term", term.strip().lower()).execute()
+    return True
+
+
 def get_vocab_detail(term: str) -> dict[str, Any] | None:
     """Fetch a single vocabulary card and its examples by term."""
     client = get_supabase_client()
     response = (
         client.table(VOCAB_TABLE)
-        .select("id, term, lemma, phrase_type, translation, context_example, source_url, created_at")
+        .select(
+            "id, term, lemma, phrase_type, translation, context_example, "
+            "source_url, progress, is_active, created_at"
+        )
         .eq("term", term.strip().lower())
         .limit(1)
         .execute()
@@ -174,6 +216,62 @@ def get_vocab_detail(term: str) -> dict[str, Any] | None:
     )
     card["examples"] = list(ex_resp.data or [])
     return card
+
+
+def get_parsed_article(source_url: str) -> dict[str, Any] | None:
+    """Fetch a cached parsed article by source_url."""
+    client = get_supabase_client()
+    response = (
+        client.table(ARTICLES_TABLE)
+        .select("id, source_url, title, raw_text, segments, created_at")
+        .eq("source_url", source_url.strip())
+        .limit(1)
+        .execute()
+    )
+    rows = response.data or []
+    return rows[0] if rows else None
+
+
+def save_parsed_article(
+    source_url: str,
+    title: str,
+    raw_text: str,
+    segments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Upsert a parsed article and its segments into Supabase."""
+    client = get_supabase_client()
+    payload = {
+        "source_url": source_url.strip(),
+        "title": title.strip(),
+        "raw_text": raw_text,
+        "segments": segments,
+    }
+    response = (
+        client.table(ARTICLES_TABLE)
+        .upsert(payload, on_conflict="source_url")
+        .execute()
+    )
+    rows = response.data or []
+    return rows[0] if rows else payload
+
+
+def list_parsed_articles() -> list[dict[str, Any]]:
+    """List saved parsed articles ordered by newest first."""
+    client = get_supabase_client()
+    response = (
+        client.table(ARTICLES_TABLE)
+        .select("id, source_url, title, created_at")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return list(response.data or [])
+
+
+def delete_parsed_article(source_url: str) -> bool:
+    """Delete a saved parsed article by source_url."""
+    client = get_supabase_client()
+    client.table(ARTICLES_TABLE).delete().eq("source_url", source_url.strip()).execute()
+    return True
 
 
 def get_vocab_for_export(source_url: str | None = None) -> list[dict[str, Any]]:

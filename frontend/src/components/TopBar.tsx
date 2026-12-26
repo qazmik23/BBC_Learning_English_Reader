@@ -1,29 +1,45 @@
 import { useState, type FormEvent } from 'react'
-import { BookMarked, Download, Loader2 } from 'lucide-react'
+import { BookMarked, Download, History, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { fetchUrlText } from '../api/client'
+import type { SavedArticleItem } from '../types'
 
 export type InputMode = 'url' | 'text'
 export type TranslationProvider = 'dictionary' | 'llm'
+export type AppView = 'reader' | 'trainer'
 
 interface TopBarProps {
+  activeView: AppView
+  onChangeView: (view: AppView) => void
   loading: boolean
   vocabCount: number
   sourceUrl: string
+  savedArticles: SavedArticleItem[]
+  hasLoadedArticle: boolean
   translationProvider: TranslationProvider
   onChangeTranslationProvider: (provider: TranslationProvider) => void
   onOpenVocabulary: () => void
+  onSelectSavedArticle: (sourceUrl: string) => void
+  onDeleteSavedArticle: (sourceUrl: string) => void
+  onReparse: () => void
   onLoadUrl: (url: string) => void
   onLoadText: (text: string, topic: string) => void
   exportHref: string
 }
 
 export function TopBar({
+  activeView,
+  onChangeView,
   loading,
   vocabCount,
   sourceUrl,
+  savedArticles,
+  hasLoadedArticle,
   translationProvider,
   onChangeTranslationProvider,
   onOpenVocabulary,
+  onSelectSavedArticle,
+  onDeleteSavedArticle,
+  onReparse,
   onLoadUrl,
   onLoadText,
   exportHref,
@@ -34,6 +50,7 @@ export function TopBar({
   const [urlError, setUrlError] = useState<string | null>(null)
   const [topicInput, setTopicInput] = useState('')
   const [textInput, setTextInput] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -64,6 +81,33 @@ export function TopBar({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded-lg border border-stone-200 bg-stone-100 p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => onChangeView('reader')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  activeView === 'reader'
+                    ? 'bg-stone-900 text-white shadow-xs'
+                    : 'text-stone-600'
+                }`}
+              >
+                Читалка
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeView('trainer')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  activeView === 'trainer'
+                    ? 'bg-stone-900 text-white shadow-xs'
+                    : 'text-stone-600'
+                }`}
+              >
+                Тренажёр
+              </button>
+            </div>
+
+            {activeView === 'reader' && (
+              <>
+                <div className="inline-flex rounded-lg border border-stone-200 bg-stone-100 p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setMode('text')}
@@ -111,6 +155,71 @@ export function TopBar({
                 Модель
               </button>
             </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((o) => !o)}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+              >
+                <History className="h-3.5 w-3.5 text-stone-500" />
+                <span>Статьи ({savedArticles.length})</span>
+              </button>
+
+              {historyOpen && (
+                <div className="absolute left-0 z-30 mt-1.5 w-72 rounded-xl border border-stone-200 bg-white p-2 shadow-xl">
+                  {savedArticles.length === 0 ? (
+                    <p className="px-2 py-3 text-center text-xs text-stone-400">
+                      Нет сохранённых статей
+                    </p>
+                  ) : (
+                    <div className="max-h-64 space-y-1 overflow-y-auto">
+                      {savedArticles.map((art) => (
+                        <div
+                          key={art.id}
+                          className="flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 hover:bg-stone-50"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHistoryOpen(false)
+                              onSelectSavedArticle(art.source_url)
+                            }}
+                            className="min-w-0 flex-1 truncate text-left text-xs font-medium text-stone-800"
+                            title={art.title}
+                          >
+                            {art.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSavedArticle(art.source_url)}
+                            className="rounded p-1 text-stone-400 hover:bg-red-50 hover:text-red-600"
+                            title="Удалить статью"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {hasLoadedArticle && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={onReparse}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                title="Перегенерировать разбор через модель"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span>Перегенерировать</span>
+              </button>
+            )}
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -140,6 +249,7 @@ export function TopBar({
           </div>
         </div>
 
+        {activeView === 'reader' && (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
           {mode === 'url' ? (
             <div className="space-y-1.5">
@@ -194,6 +304,7 @@ export function TopBar({
             </div>
           )}
         </form>
+        )}
       </div>
     </header>
   )

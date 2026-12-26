@@ -1,5 +1,6 @@
-export type SegmentType = 'text' | 'word' | 'phrase'
+export type SegmentType = 'text' | 'word' | 'phrase' | 'entity'
 export type FrequencyLevel = 'high' | 'medium' | 'low'
+export type EntityCategory = 'PERSON' | 'GEO' | 'EVENT' | 'ORG'
 
 export interface Segment {
   text: string
@@ -9,7 +10,8 @@ export interface Segment {
   translation: string | null
   lemma: string | null
   phrase_type: string | null
-  is_optional: boolean
+  entity_category?: EntityCategory | null
+  ru_label?: string | null
   context_sentence: string | null
 }
 
@@ -36,6 +38,7 @@ export interface VocabSaveRequest {
   source_url: string
   lemma?: string
   phrase_type?: string
+  is_active?: boolean
   examples?: VocabExample[]
 }
 
@@ -47,6 +50,8 @@ export interface VocabCardDetail {
   translation: string
   context_example: string
   source_url: string
+  progress?: number
+  is_active?: boolean
   examples: VocabExample[]
 }
 
@@ -58,6 +63,15 @@ export interface VocabListItem {
   translation: string
   context_example: string
   source_url: string
+  progress?: number
+  is_active?: boolean
+  created_at: string
+}
+
+export interface SavedArticleItem {
+  id: number
+  source_url: string
+  title: string
   created_at: string
 }
 

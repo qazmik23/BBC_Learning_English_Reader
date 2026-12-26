@@ -51,6 +51,9 @@ export function ArticleReader({
             <span className="inline-flex items-center gap-1.5">
               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">слово</span> В словаре
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="rounded bg-sky-50 px-1.5 py-0.5 text-sky-800 underline decoration-sky-400 decoration-dotted">сущность</span> NER
+            </span>
           </div>
 
           <button
@@ -96,6 +99,21 @@ export function ArticleReader({
         {segments.map((segment, index) => {
           if (segment.type === 'text') {
             return <span key={index}>{segment.text}</span>
+          }
+
+          if (segment.type === 'entity') {
+            const tooltip = [segment.ru_label, segment.entity_category]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <span
+                key={index}
+                title={tooltip}
+                className="cursor-help rounded bg-sky-50 px-0.5 text-sky-900 underline decoration-sky-400 decoration-dotted underline-offset-4"
+              >
+                {segment.text}
+              </span>
+            )
           }
 
           const isSelected = activeIndex === index

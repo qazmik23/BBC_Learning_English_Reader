@@ -162,3 +162,43 @@ def test_list_vocab_endpoint_mocked(monkeypatch) -> None:
     items = resp.json()["items"]
     assert len(items) == 1
     assert items[0]["term"] == "grew up"
+
+
+def test_update_progress_endpoint_mocked(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.main.update_vocab_progress",
+        lambda term, progress: {"term": term.lower(), "progress": progress},
+    )
+    resp = client.patch("/api/vocab/grew%20up/progress", json={"progress": 4})
+    assert resp.status_code == 200
+    assert resp.json()["updated"] == {"term": "grew up", "progress": 4}
+
+
+def test_delete_vocab_endpoint_mocked(monkeypatch) -> None:
+    monkeypatch.setattr("backend.main.delete_vocab", lambda term: True)
+    resp = client.delete("/api/vocab/grew%20up")
+    assert resp.status_code == 200
+    assert resp.json() == {"deleted": True}
+
+
+def test_articles_endpoints_mocked(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "backend.main.list_parsed_articles",
+        lambda: [
+            {
+                "id": 1,
+                "source_url": "arnold_success_01",
+                "title": "arnold_success_01",
+                "created_at": "2026-12-26T00:00:00Z",
+            }
+        ],
+    )
+    monkeypatch.setattr("backend.main.delete_parsed_article", lambda source_url: True)
+
+    list_resp = client.get("/api/articles")
+    assert list_resp.status_code == 200
+    assert len(list_resp.json()["items"]) == 1
+
+    del_resp = client.delete("/api/articles", params={"source_url": "arnold_success_01"})
+    assert del_resp.status_code == 200
+    assert del_resp.json() == {"deleted": True}
